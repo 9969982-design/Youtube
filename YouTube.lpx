@@ -1,0 +1,66 @@
+#!name = YouTube（简体中文）
+#!desc = 移除 YouTube 应用中的广告（信息流、搜索、Shorts 和播放器）；可选后台播放、隐藏 Shorts 栏及底部按钮、手动或远程屏蔽频道、字幕翻译为简体中文或美式英语。日志默认仅记录媒体响应标头；完整采样可能增加延迟。需要启用 MITM 并信任证书。
+#!openUrl = https://loon-plugins.vercel.app
+#!author = devchristian1337
+#!tag = YouTube, 广告拦截
+#!system = iOS,iPadOS,macOS
+#!loon_version = 3.5.1(983)
+#!homepage = https://github.com/devchristian1337/loon-plugins/blob/main/README.md
+#!icon = https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/App-Icons/youtube.png
+#!date = 2026-11-07
+[Argument]
+background_playback = switch,false,tag=后台播放,desc=切换应用或锁定屏幕后，普通视频仍可继续播放音频。直播和受限内容仍由 YouTube 决定是否允许后台播放
+playback_region = select,"original","CN","HK","TW","US","JP","KR","SG","GB","DE","RU",tag=播放请求地区,desc=选择 original 表示保持当前地区。此选项只修改播放请求中的客户端 gl 参数，不会改变网络出口 IP，也不会影响广告拦截
+translation_enabled = switch,false,tag=字幕翻译,desc=将现有字幕翻译为所选目标语言。关闭后将保留原始字幕请求
+translation_target = select,"zh-CN","en-US",tag=字幕目标语言,desc=仅转换已有字幕轨道（简体中文 zh-CN 或美式英语 en-US）。没有字幕的视频无法翻译；不会翻译音轨、标题或简介
+hide_home_shorts = switch,false,tag=隐藏首页 Shorts,desc=从首页信息流中移除 Shorts 栏，不影响其他页面。底部 Shorts 按钮由独立开关控制
+hide_shorts_everywhere = switch,false,tag=隐藏所有页面的 Shorts 栏,desc=从应用各类信息流中移除 Shorts 栏，包括使用与首页相同栏布局的搜索结果、订阅页和频道页面。此选项已包含首页 Shorts 栏，无需再开启首页开关。单条 Shorts 内容和底部 Shorts 按钮仍会保留
+hide_shorts_tab = switch,false,tag=隐藏底部 Shorts 按钮,desc=从应用底部导航栏移除 Shorts 按钮。仍可通过信息流和频道访问 Shorts。应用会缓存底部导航栏约一小时，修改后请重启应用
+hide_create_button = switch,false,tag=隐藏底部创建按钮,desc=从应用底部导航栏移除创建（+）按钮。仍可通过其他入口上传内容。应用会缓存底部导航栏约一小时，修改后请重启应用
+blocked_channels = input,"",tag=屏蔽频道,desc=填写频道 ID、@用户名或完整频道名称，多个项目以空格分隔。建议优先使用频道 ID；名称中含空格时请使用用户名或 ID。留空则停用。仅隐藏能够识别出所有者的视频
+blocked_channels_url = input,"",tag=远程屏蔽频道列表地址,desc=填写公开的 HTTPS 纯文本直链（例如 GitHub Raw）。开启定时更新后，本地缓存每小时刷新一次。若要立即刷新，请在开启定时更新的情况下，从插件脚本列表手动运行对应脚本。远程列表会与手动列表合并。留空则停用
+blocked_channels_update = switch,false,tag=定时更新屏蔽频道列表,desc=每小时刷新远程屏蔽频道列表。仅在填写了远程列表地址时需要开启；关闭后将停用每小时任务，也无法手动运行更新脚本，缓存列表会保持不变
+log_enabled = switch,false,tag=日志工具,desc=首次匹配到请求时自动启动，并提示日志入口。关闭后，下次 API 请求会清空日志并停止采样；如需保留日志，请先下载。完整采样可能增加延迟
+quality_research = switch,false,tag=画质研究采样,desc=仅在开启日志工具时生效。记录可识别的画质和格式参数，并读取较小的媒体 POST 请求用于对比；不会自动切换画质
+media_capture_mode = select,"headers","full",tag=媒体采样模式,desc=仅在开启日志工具时生效；关闭日志时会自动停用。headers 仅记录响应标头；full 会读取完整响应供开发分析，可能增加延迟
+log_level = select,"info","debug","warn","error",tag=日志级别,desc=info 保留完整脱敏跟踪记录；error 仅保留错误；debug 保留调试级别记录；warn 保留警告和错误
+capture_budget = select,"32","16","64",tag=日志容量（MB）,desc=达到容量上限后停止记录，并保留已有采样内容。导出后可清理日志
+[Rule]
+# 强制 API 和播放协商从 QUIC 回退到 TCP，以便 MITM/脚本检查流量；不会拦截媒体正文。
+AND,((DOMAIN,youtubei.googleapis.com),(PROTOCOL,UDP),(DEST-PORT,443)),REJECT
+AND,((DOMAIN,youtubei-att.googleapis.com),(PROTOCOL,UDP),(DEST-PORT,443)),REJECT
+# 按 QUIC 协议匹配 googlevideo 域名及其子域名；同时处理 UDP/443 回退流量。
+AND,((DOMAIN-SUFFIX,googlevideo.com),(PROTOCOL,QUIC)),REJECT
+AND,((DOMAIN-SUFFIX,googlevideo.com),(PROTOCOL,UDP),(DEST-PORT,443)),REJECT
+[Rewrite]
+# 仅将 YouTube 应用的 init POST 请求返回为 Loon 内置的空白视频；不读取请求正文，也不影响普通媒体请求。
+# 更新于 2026-10-05。替代此前无效的 HTTP 204 尝试。播放回退恢复情况仍需在设备上验证。
+request if ${url} ~= /^https:\/\/[a-z0-9-]+\.googlevideo\.com\/initplayback(?:\?[^#]*)?$/i && ${request.method} == "POST" && ${request.header['User-Agent']} ~= /(?:^|\s)com\.google\.ios\.youtube\//i then reject_video(200)
+# 清除媒体来源中的备用连接提示，以减少拒绝 QUIC 后的重试；仅处理响应标头。
+# 更新于 2026-10-05。实际启动延迟仍需设备验证，客户端也可能使用其他 HTTP/3 发现方式。
+^https://(?:[\w-]+\.)*googlevideo\.com(?::443)?/ response-header-replace Alt-Svc clear
+[Script]
+# 独立刷新频道列表缓存。信息流脚本仅读取缓存，不会等待远程下载完成。
+# 更新于 2026-10-28。仅在开启定时更新开关时运行，因此未使用远程列表的用户不会产生每小时任务。Loon 也支持从脚本列表手动运行此 cron 脚本，无需额外的通用脚本。
+cron "0 * * * *" script-path=https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/request.min.js,timeout=10,enable={blocked_channels_update},argument=[{blocked_channels_url}],tag=YouTube 屏蔽频道列表定时更新
+http-request ^https:\/\/(?:www\.|m\.)?youtube\.com\/api\/timedtext\?[^#]+$ script-path=https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/request.min.js,requires-body=false,timeout=10,enable={translation_enabled},argument=[{translation_enabled},{translation_target}],tag=YouTube 字幕目标语言设置
+# 仅当明确开启日志和画质研究时，才读取 videoplayback POST 请求；不会命中空白 init 视频请求。
+# 更新于 2026-10-07。必须在常规日志入口之前匹配，默认不缓冲请求正文。
+request if ${url} ~= /^https:\/\/[\w-]+\.googlevideo\.com\/videoplayback(?:\?[^#]*)?$/i && ${request.method} == "POST" && ${log_enabled} == true && ${quality_research} == true then script("https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/request.min.js", {${log_enabled}, ${log_level}, ${capture_budget}, ${quality_research}}) with requires_body=true, binary_body_mode=true, timeout=10, tag="YouTube 画质研究请求采样"
+http-request ^https:\/\/(?:youtubei(?:-att)?\.googleapis\.com|(?:www\.|m\.|music\.)?youtube\.com)\/youtubei\/v1\/(?:browse|next|search|reel\/reel_watch_sequence)(?:\?[^#]*)?$|^https:\/\/[\w-]+\.googlevideo\.com\/videoplayback\?[^#]*$|^http:\/\/youtube-logs\.invalid(?::80)?(?:\/[^#]*)?$|^https:\/\/[\w-]+\.googlevideo\.com\/initplayback(?:\?[^#]*)?$ script-path=https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/request.min.js,requires-body=false,timeout=10,enable={log_enabled},argument=[{log_enabled},{log_level},{capture_budget},{background_playback},{media_capture_mode},{quality_research}],tag=YouTube 日志与导出
+http-request ^https:\/\/(?:youtubei(?:-att)?\.googleapis\.com|(?:www\.|m\.|music\.)?youtube\.com)\/youtubei\/v1\/log_event(?:\?[^#]*)?$ script-path=https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/request.min.js,requires-body=true,binary-body-mode=true,timeout=10,argument=[{log_enabled},{log_level},{capture_budget},{playback_region}],tag=YouTube 配置请求处理
+# 媒体采样由日志总开关控制。关闭时不会运行标头或完整正文采样；保存的模式选项不代表采样正在运行。
+# 必须在接收正文前选择完整采样。每个响应仅运行第一个匹配的脚本。默认标头入口不会传入 full，避免误读正文。
+response if ${url} ~= /^https:\/\/[\w-]+\.googlevideo\.com\/(?:videoplayback|initplayback)(?:\?[^#]*)?$/i && ${log_enabled} == true && ${media_capture_mode} == "full" then script("https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/response.min.js", {${log_enabled}, ${log_level}, ${capture_budget}, ${media_capture_mode}}) with requires_body=true, binary_body_mode=true, timeout=30, tag="YouTube 完整媒体开发采样"
+http-response ^https:\/\/[\w-]+\.googlevideo\.com\/(?:videoplayback|initplayback)(?:\?[^#]*)?$ script-path=https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/response.min.js,requires-body=false,timeout=10,enable={log_enabled},argument=[{log_enabled},{log_level},{capture_budget}],tag=YouTube 媒体响应日志
+http-response ^https:\/\/(?:youtubei(?:-att)?\.googleapis\.com|(?:www\.|m\.)?youtube\.com)\/youtubei\/v1\/(?:config|log_event)(?:\?[^#]*)?$ script-path=https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/response.min.js,requires-body=true,binary-body-mode=true,timeout=10,argument=[{log_enabled},{log_level},{capture_budget}],tag=YouTube Onesie 配置缓存
+http-request ^https:\/\/(?:youtubei(?:-att)?\.googleapis\.com|(?:www\.|m\.|music\.)?youtube\.com)\/youtubei\/v1\/(?:player|get_watch)(?:\?[^#]*)?$|^https:\/\/(?:youtubei(?:-att)?\.googleapis\.com|(?:www\.|m\.|music\.)?youtube\.com)\/youtubei\/v1\/player\/ad_break(?:\?[^#]*)?$ script-path=https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/request.min.js,requires-body=true,binary-body-mode=true,timeout=10,argument=[{log_enabled},{log_level},{capture_budget},{playback_region}],tag=YouTube 播放请求与广告配置处理
+# 底部导航栏（iOS 应用 guide 接口）：根据开关移除 Shorts 标签和创建按钮。规则始终匹配，以便任一开关都能单独启用；两个开关均关闭时，脚本会原样返回响应。添加于 2026-10-31。
+http-response ^https:\/\/(?:youtubei(?:-att)?\.googleapis\.com|(?:www\.|m\.)?youtube\.com)\/youtubei\/v1\/guide(?:\?[^#]*)?$ script-path=https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/response.min.js,requires-body=true,binary-body-mode=true,timeout=10,argument=[{log_enabled},{log_level},{capture_budget},{hide_shorts_tab},{hide_create_button}],tag=YouTube 底部导航栏 Shorts 与创建按钮
+# 搜索响应（protobuf，iOS 应用）也会清理赞助内容及其分隔线；首页延迟加载的信息流广告也会被移除。更新于 2026-10-25。
+http-response ^https:\/\/(?:youtubei(?:-att)?\.googleapis\.com|(?:www\.|m\.|music\.)?youtube\.com)\/youtubei\/v1\/(browse|next|search)(\?[^#]*)?$ script-path=https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/response.min.js,requires-body=true,binary-body-mode=true,timeout=10,argument=[{log_enabled},{log_level},{capture_budget},{hide_home_shorts},{hide_shorts_everywhere},{blocked_channels},{blocked_channels_url}],tag=YouTube 信息流广告与 Shorts 栏处理
+http-response ^https:\/\/(?:youtubei(?:-att)?\.googleapis\.com|(?:www\.|m\.|music\.)?youtube\.com)\/youtubei\/v1\/(player|get_watch)(\?[^#]*)?$|^https:\/\/(?:youtubei(?:-att)?\.googleapis\.com|(?:www\.|m\.|music\.)?youtube\.com)\/youtubei\/v1\/reel\/reel_watch_sequence(?:\?[^#]*)?$ script-path=https://raw.githubusercontent.com/devchristian1337/loon-plugins/refs/heads/main/Scripts/YouTube/response.min.js,requires-body=true,binary-body-mode=true,timeout=10,argument=[{log_enabled},{log_level},{capture_budget},{background_playback},{quality_research}],tag=YouTube 播放响应与后台播放
+[Mitm]
+hostname = youtubei.googleapis.com, youtubei-att.googleapis.com, youtube.com, www.youtube.com, m.youtube.com, music.youtube.com, *.googlevideo.com
+# 关闭日志时，init 和普通媒体响应均不会运行正文采样脚本。init POST 由原生空白视频重写处理，普通播放请求仍会进行广告协商清理。
+# googlevideo 的 UDP 流量仅回退到 TCP，普通 videoplayback 媒体请求仍然允许通过。
